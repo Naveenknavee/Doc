@@ -1,0 +1,195 @@
+🧭 Overview
+Component	Purpose
+Prometheus	Time-series database that scrapes metrics from targets (like EC2, Node Exporter, etc.)
+Grafana	Visualization tool that reads data from Prometheus (or other sources)
+Goal	Install both, connect Grafana → Prometheus, and create a basic dashboard
+🖥️ Step 1: Prepare EC2 Instance
+
+Launch a Linux EC2 (Amazon Linux 2 or Ubuntu 22.04)
+
+Open ports in Security Group:
+
+9090 → Prometheus
+
+3000 → Grafana
+
+(Optional: 9100 if you install Node Exporter)
+
+SSH into EC2:
+
+ssh -i your-key.pem ec2-user@<EC2_PUBLIC_IP>
+
+⚙️ Step 2: Install Prometheus
+1️⃣ Download and extract Prometheus:
+# Create Prometheus user
+sudo useradd --no-create-home --shell /bin/false prometheus
+
+# Download latest Prometheus
+wget https://github.com/prometheus/prometheus/releases/latest/download/prometheus-*-linux-amd64.tar.gz
+tar -xvf prometheus-*-linux-amd64.tar.gz
+
+# Move binaries
+cd prometheus-*-linux-amd64/
+sudo mv prometheus promtool /usr/local/bin/
+
+# Create directories
+sudo mkdir /etc/prometheus /var/lib/prometheus
+sudo mv consoles console_libraries /etc/prometheus/
+sudo mv prometheus.yml /etc/prometheus/
+sudo chown -R prometheus:prometheus /etc/prometheus /var/lib/prometheus
+
+2️⃣ Configure Prometheus:
+
+Edit the config:
+
+sudo nano /etc/prometheus/prometheus.yml
+
+
+Basic config:
+
+global:
+  scrape_interval: 10s
+
+scrape_configs:
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+3️⃣ Create a systemd service:
+sudo nano /etc/systemd/system/prometheus.service
+
+
+Paste this:
+
+[Unit]
+Description=Prometheus
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=prometheus
+ExecStart=/usr/local/bin/prometheus \
+  --config.file=/etc/prometheus/prometheus.yml \
+  --storage.tsdb.path=/var/lib/prometheus/ \
+  --web.console.templates=/etc/prometheus/consoles \
+  --web.console.libraries=/etc/prometheus/console_libraries
+
+[Install]
+WantedBy=multi-user.target
+
+
+Then start the service:
+
+sudo systemctl daemon-reload
+sudo systemctl enable prometheus
+sudo systemctl start prometheus
+sudo systemctl status prometheus
+
+
+✅ Access Prometheus in browser:
+
+http://<EC2_PUBLIC_IP>:9090
+
+📊 Step 3: Install Grafana
+1️⃣ Add Grafana repo and install:
+sudo apt-get install -y apt-transport-https software-properties-common wget
+sudo wget -q -O - https://packages.grafana.com/gpg.key | sudo apt-key add -
+echo "deb https://packages.grafana.com/oss/deb stable main" | sudo tee /etc/apt/sources.list.d/grafana.list
+sudo apt-get update
+sudo apt-get install grafana -y
+
+2️⃣ Start and enable Grafana:
+sudo systemctl enable grafana-server
+sudo systemctl start grafana-server
+sudo systemctl status grafana-server
+
+
+✅ Access Grafana in browser:
+
+http://<EC2_PUBLIC_IP>:3000
+
+
+Username: admin
+
+Password: admin (you’ll be prompted to change it)
+
+🔗 Step 4: Connect Grafana to Prometheus
+
+In Grafana → Settings ⚙️ → Data Sources → Add data source
+
+Choose Prometheus
+
+Set:
+
+URL: http://localhost:9090
+
+Click Save & Test ✅
+
+📈 Step 5: Create a Dashboard
+Option 1: Create manually
+
+Go to + → Dashboard → Add new panel
+
+In Query, select Prometheus
+
+Use example query:
+
+up
+
+
+Click Run Query → Save the dashboard
+
+Option 2: Import prebuilt dashboard
+
+Go to + → Import
+
+Enter dashboard ID from Grafana.com/dashboards
+
+Example:
+
+Node Exporter Full → ID: 1860
+
+Choose Prometheus data source → Import
+
+🔍 Step 6 (Optional): Add Node Exporter (to monitor EC2 metrics)
+wget https://github.com/prometheus/node_exporter/releases/latest/download/node_exporter-*-linux-amd64.tar.gz
+tar xvf node_exporter-*-linux-amd64.tar.gz
+sudo mv node_exporter-*-linux-amd64/node_exporter /usr/local/bin/
+
+sudo useradd --no-create-home --shell /bin/false nodeusr
+sudo nano /etc/systemd/system/node_exporter.service
+
+
+Add:
+
+[Unit]
+Description=Node Exporter
+
+[Service]
+User=nodeusr
+ExecStart=/usr/local/bin/node_exporter
+
+[Install]
+WantedBy=multi-user.target
+
+
+Start service:
+
+sudo systemctl daemon-reload
+sudo systemctl enable node_exporter
+sudo systemctl start node_exporter
+
+
+Update Prometheus config /etc/prometheus/prometheus.yml:
+
+  - job_name: 'node'
+    static_configs:
+      - targets: ['localhost:9100']
+
+
+Restart Prometheus:
+
+sudo systemctl restart prometheus
+
+
+✅ You can now view system metrics (CPU, memory, etc.) in Grafana.
